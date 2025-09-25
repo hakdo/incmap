@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Incident Map</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            margin: 0;
+            background-color: #1a202c; /* Dark background for the whole page */
+        }
+        #map {
+            flex-grow: 1;
+            height: 100%;
+            border-radius: 0.5rem;
+            z-index: 10;
+        }
+        .leaflet-popup-content-wrapper {
+            background-color: #2d3748;
+            color: #e2e8f0;
+            border-radius: 0.5rem;
+            min-width: 220px; /* Increased width */
+        }
+        .leaflet-popup-content {
+            margin: 13px 20px;
+            font-size: 1rem;
+            line-height: 1.4;
+        }
+        .leaflet-popup-tip {
+            background: #2d3748;
+        }
+        .leaflet-control-zoom-in, .leaflet-control-zoom-out {
+            background-color: #2d3748 !important;
+            color: #e2e8f0 !important;
+            border-color: #4a5568 !important;
+        }
+        #notification {
+            transition: opacity 0.5s ease-in-out;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-200">
+
+    <!-- Header -->
+    <header class="bg-gray-800 shadow-lg p-4 z-20">
+        <div class="container mx-auto flex justify-between items-center">
+            <h1 class="text-2xl font-bold text-white">Incident Mapping Tool</h1>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <div class="flex-grow container mx-auto p-4 flex flex-col lg:flex-row gap-4">
+
+        <!-- Controls Column -->
+        <div class="w-full lg:w-1/4 bg-gray-800 p-4 rounded-lg shadow-xl flex flex-col gap-4 h-full overflow-y-auto">
+            <h2 class="text-xl font-semibold border-b border-gray-600 pb-2">Controls</h2>
+
+            <!-- Search -->
+            <div>
+                <label for="search" class="block text-sm font-medium mb-1">Search Description</label>
+                <input type="text" id="search" placeholder="E.g., power outage..." class="w-full p-2 bg-gray-700 border border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </div>
+
+            <!-- Date Filter -->
+            <div>
+                <label class="block text-sm font-medium mb-1">Filter by Date Range</label>
+                <div class="flex flex-col gap-2">
+                    <input type="date" id="startDate" class="w-full p-2 bg-gray-700 border border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <input type="date" id="endDate" class="w-full p-2 bg-gray-700 border border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                 <button id="resetFilters" class="mt-2 w-full bg-gray-600 hover:bg-gray-500 text-white font-bold py-2 px-4 rounded-md transition duration-300">Reset Filters</button>
+            </div>
+
+            <!-- Data Management -->
+            <div>
+                <h3 class="text-lg font-semibold border-b border-gray-600 pb-2 mt-4">Data Management</h3>
+                <div class="flex flex-col sm:flex-row gap-2 mt-2">
+                    <button id="importBtn" class="w-full bg-green-600 hover:bg-green-500 text-white font-bold py-2 px-4 rounded-md transition duration-300">Import YAML</button>
+                    <button id="exportBtn" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 rounded-md transition duration-300">Export YAML</button>
+                </div>
+                <input type="file" id="importFile" class="hidden" accept=".yaml, .yml">
+            </div>
+            
+             <!-- Selected Incident -->
+            <div id="selected-incident-container" class="hidden">
+                <h3 class="text-lg font-semibold border-b border-gray-600 pb-2 mt-4">Valgt hendelse</h3>
+                <div class="mt-2 p-3 bg-gray-700 rounded-md space-y-2">
+                    <p id="selected-description" class="font-bold text-white"></p>
+                    <p id="selected-date" class="text-sm text-gray-400"></p>
+                    <a id="selected-link" href="#" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:underline block truncate hidden"></a>
+                    <div class="flex gap-2 mt-2">
+                        <button id="editSelectedBtn" class="w-full bg-yellow-600 hover:bg-yellow-500 text-white font-bold py-2 px-4 rounded-md transition duration-300">Rediger</button>
+                        <button id="deleteSelectedBtn" class="w-full bg-red-600 hover:bg-red-500 text-white font-bold py-2 px-4 rounded-md transition duration-300">Slett</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Recent Incidents Table -->
+            <div>
+                <h3 class="text-lg font-semibold border-b border-gray-600 pb-2 mt-4">Recent Incidents</h3>
+                <div class="mt-2 overflow-x-auto">
+                    <table class="w-full text-sm text-left">
+                        <thead class="text-xs text-gray-400 uppercase bg-gray-700">
+                            <tr>
+                                <th scope="col" class="px-2 py-2">Date</th>
+                                <th scope="col" class="px-2 py-2">Description</th>
+                                <th scope="col" class="px-2 py-2">Link</th>
+                            </tr>
+                        </thead>
+                        <tbody id="incident-table-body">
+                            <!-- Rows injected by JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            
+            <div class="mt-auto pt-4 border-t border-gray-700">
+                <p class="text-sm text-gray-400">Click on the map to add a new incident report.</p>
+                <div id="notification" class="mt-2 text-center text-sm p-2 rounded-md opacity-0"></div>
+                 <div id="incident-count" class="mt-2 text-center text-lg font-semibold bg-gray-700 p-2 rounded-md">
+                    Loading incidents...
+                </div>
+            </div>
+        </div>
+
+        <!-- Map Column -->
+        <div class="w-full lg:w-3/4 h-[60vh] lg:h-full">
+            <div id="map"></div>
+        </div>
+
+    </div>
+
+    <!-- Add/Edit Incident Modal -->
+    <div id="modal" class="hidden fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50 p-4">
+        <div class="bg-gray-800 rounded-lg shadow-2xl p-8 w-full max-w-md">
+            <h2 id="modal-title" class="text-2xl font-bold mb-6">Add New Incident</h2>
+            <form id="incidentForm">
+                <input type="hidden" id="latitude">
+                <input type="hidden" id="longitude">
+                <input type="hidden" id="incidentId">
+                <div class="mb-4">
+                    <label for="description" class="block text-sm font-medium mb-1">Description</label>
+                    <input type="text" id="description" class="w-full p-2 bg-gray-700 border border-gray-600 rounded-md" required>
+                </div>
+                <div class="mb-4">
+                    <label for="date" class="block text-sm font-medium mb-1">Date</label>
+                    <input type="date" id="date" class="w-full p-2 bg-gray-700 border border-gray-600 rounded-md" required>
+                </div>
+                <div class="mb-6">
+                    <label for="link" class="block text-sm font-medium mb-1">Link (Optional)</label>
+                    <input type="url" id="link" placeholder="https://example.com" class="w-full p-2 bg-gray-700 border border-gray-600 rounded-md">
+                </div>
+                <div class="flex justify-end gap-4">
+                    <button type="button" id="cancel" class="bg-gray-600 hover:bg-gray-500 text-white font-bold py-2 px-4 rounded-md">Cancel</button>
+                    <button type="submit" id="saveBtn" class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 rounded-md">Save Incident</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        // --- Global Variables & State ---
+        let allIncidents = [];
+        let markers = [];
+        let currentFilteredIncidents = [];
+        
+        // --- Map Initialization ---
+        const map = L.map('map').setView([63.4305, 10.3951], 13); // Centered on Trondheim
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+            subdomains: 'abcd',
+            maxZoom: 20
+        }).addTo(map);
+
+        // --- UI Elements ---
+        const modal = document.getElementById('modal');
+        const modalTitle = document.getElementById('modal-title');
+        const incidentForm = document.getElementById('incidentForm');
+        const saveBtn = document.getElementById('saveBtn');
+        const cancelBtn = document.getElementById('cancel');
+        const searchInput = document.getElementById('search');
+        const startDateInput = document.getElementById('startDate');
+        const endDateInput = document.getElementById('endDate');
+        const resetFiltersBtn = document.getElementById('resetFilters');
+        const incidentCountEl = document.getElementById('incident-count');
+        const incidentTableBody = document.getElementById('incident-table-body');
+        const importBtn = document.getElementById('importBtn');
+        const exportBtn = document.getElementById('exportBtn');
+        const importFile = document.getElementById('importFile');
+        const notificationEl = document.getElementById('notification');
+        const selectedIncidentContainer = document.getElementById('selected-incident-container');
+        const selectedDescription = document.getElementById('selected-description');
+        const selectedDate = document.getElementById('selected-date');
+        const selectedLink = document.getElementById('selected-link');
+        const editSelectedBtn = document.getElementById('editSelectedBtn');
+        const deleteSelectedBtn = document.getElementById('deleteSelectedBtn');
+
+        // --- Local Storage Logic ---
+        const saveIncidentsToLocal = () => {
+            localStorage.setItem('incidentMapData', JSON.stringify(allIncidents));
+        };
+
+        const loadIncidentsFromLocal = () => {
+            const savedData = localStorage.getItem('incidentMapData');
+            if (savedData) {
+                return JSON.parse(savedData);
+            } else {
+                // Return some initial mock data if nothing is saved
+                return [
+                     { id: 'mock1', description: 'Power outage in city center', date: '2025-09-23', lat: 63.4305, lng: 10.3951, link: 'https://example.com' },
+                     { id: 'mock2', description: 'Water pipe burst', date: '2025-09-24', lat: 63.4250, lng: 10.4010, link: '' },
+                ];
+            }
+        };
+
+        // --- Core App Logic ---
+        const showNotification = (message, isError = false) => {
+            notificationEl.textContent = message;
+            notificationEl.classList.remove('opacity-0', 'bg-red-500', 'bg-green-500');
+            notificationEl.classList.add(isError ? 'bg-red-500' : 'bg-green-500');
+            setTimeout(() => {
+                notificationEl.classList.add('opacity-0');
+            }, 3000);
+        };
+
+        const openModalForNew = (latlng) => {
+            incidentForm.reset();
+            modalTitle.textContent = 'Add New Incident';
+            saveBtn.textContent = 'Save Incident';
+            document.getElementById('latitude').value = latlng.lat;
+            document.getElementById('longitude').value = latlng.lng;
+            document.getElementById('date').value = new Date().toISOString().slice(0, 10);
+            modal.classList.remove('hidden');
+        };
+        
+        const openModalForEdit = (incident) => {
+            incidentForm.reset();
+            modalTitle.textContent = 'Edit Incident';
+            saveBtn.textContent = 'Update Incident';
+            document.getElementById('incidentId').value = incident.id;
+            document.getElementById('description').value = incident.description;
+            document.getElementById('date').value = incident.date;
+            document.getElementById('link').value = incident.link;
+             // We don't need to set lat/lng as they are not editable
+            document.getElementById('latitude').value = incident.lat;
+            document.getElementById('longitude').value = incident.lng;
+            modal.classList.remove('hidden');
+        };
+
+        const hideModal = () => {
+            modal.classList.add('hidden');
+        };
+
+        const displaySelectedIncident = (incident) => {
+            selectedDescription.textContent = incident.description;
+            selectedDate.textContent = `Dato: ${incident.date}`;
+            
+            if (incident.link) {
+                selectedLink.href = incident.link;
+                selectedLink.textContent = incident.link;
+                selectedLink.classList.remove('hidden');
+            } else {
+                selectedLink.textContent = '';
+                selectedLink.classList.add('hidden');
+            }
+            
+            deleteSelectedBtn.dataset.id = incident.id;
+            editSelectedBtn.dataset.id = incident.id;
+            selectedIncidentContainer.classList.remove('hidden');
+        };
+
+        const hideSelectedIncident = () => {
+            selectedIncidentContainer.classList.add('hidden');
+            deleteSelectedBtn.dataset.id = '';
+            editSelectedBtn.dataset.id = '';
+        };
+
+        const addIncident = (incident) => {
+            incident.id = String(Date.now());
+            allIncidents.push(incident);
+            saveIncidentsToLocal();
+            filterAndDisplayIncidents();
+        };
+
+        const updateIncident = (updatedIncident) => {
+            const index = allIncidents.findIndex(inc => inc.id === updatedIncident.id);
+            if (index > -1) {
+                allIncidents[index] = updatedIncident;
+                saveIncidentsToLocal();
+                filterAndDisplayIncidents();
+                displaySelectedIncident(updatedIncident); // Update the sidebar view
+                showNotification("Incident updated.", false);
+            }
+        };
+        
+        const deleteIncident = (incidentId) => {
+            if (!incidentId) return;
+            
+            allIncidents = allIncidents.filter(inc => inc.id !== incidentId);
+            saveIncidentsToLocal();
+            filterAndDisplayIncidents();
+            hideSelectedIncident();
+            showNotification("Incident deleted.", false);
+        };
+
+        const displayIncidents = (incidents) => {
+            markers.forEach(marker => map.removeLayer(marker));
+            markers = [];
+
+            const sortedIncidents = [...incidents].sort((a, b) => new Date(b.date) - new Date(a.date));
+            const recentIncidents = sortedIncidents.slice(0, 3);
+
+            incidentTableBody.innerHTML = '';
+            if (recentIncidents.length === 0) {
+                incidentTableBody.innerHTML = `<tr><td colspan="3" class="px-2 py-4 text-center text-gray-500">No incidents to show.</td></tr>`;
+            } else {
+                recentIncidents.forEach(incident => {
+                    const row = document.createElement('tr');
+                    row.className = 'bg-gray-800 border-b border-gray-700 hover:bg-gray-600 cursor-pointer';
+                    const linkHtml = incident.link ? `<a href="${incident.link}" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:underline">View</a>` : 'N/A';
+                    row.innerHTML = `
+                        <td class="px-2 py-2 whitespace-nowrap">${incident.date}</td>
+                        <td class="px-2 py-2 truncate" title="${incident.description}">${incident.description}</td>
+                        <td class="px-2 py-2 text-center">${linkHtml}</td>
+                    `;
+                    incidentTableBody.appendChild(row);
+
+                    row.addEventListener('click', () => {
+                        map.flyTo([incident.lat, incident.lng], 15);
+                        displaySelectedIncident(incident);
+                    });
+                });
+            }
+
+            incidents.forEach(incident => {
+                const marker = L.marker([incident.lat, incident.lng]).addTo(map);
+
+                let domain = 'View Link';
+                if (incident.link) {
+                    try {
+                        domain = new URL(incident.link).hostname;
+                    } catch (e) { domain = "More Info"; }
+                }
+
+                const popupContent = `
+                    <div class="space-y-2">
+                        <p class="font-bold text-lg">${incident.description}</p>
+                        <p class="text-sm text-gray-400"><strong>Date:</strong> ${incident.date}</p>
+                        ${incident.link ? `<a href="${incident.link}" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:underline break-all">${domain}</a>` : ''}
+                    </div>`;
+                
+                marker.bindPopup(popupContent);
+                marker.on('click', () => displaySelectedIncident(incident));
+                markers.push(marker);
+            });
+            
+            incidentCountEl.textContent = `${incidents.length} incident(s) showing`;
+        };
+
+        const filterAndDisplayIncidents = () => {
+            const searchTerm = searchInput.value.toLowerCase();
+            const startDate = startDateInput.value;
+            const endDate = endDateInput.value;
+
+            currentFilteredIncidents = allIncidents.filter(incident => {
+                const descriptionMatch = incident.description.toLowerCase().includes(searchTerm);
+                let dateMatch = true;
+                if (startDate && incident.date < startDate) dateMatch = false;
+                if (endDate && incident.date > endDate) dateMatch = false;
+                return descriptionMatch && dateMatch;
+            });
+
+            displayIncidents(currentFilteredIncidents);
+        };
+        
+        // --- Import/Export Logic ---
+        const exportToYAML = () => {
+            if (currentFilteredIncidents.length === 0) {
+                showNotification("No incidents to export.", true);
+                return;
+            }
+            const incidentsToExport = currentFilteredIncidents.map(({ id, ...rest }) => rest);
+            const yamlString = jsyaml.dump(incidentsToExport);
+            
+            const blob = new Blob([yamlString], { type: 'text/yaml' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'incidents.yaml';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        };
+
+        const importFromYAML = (event) => {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const importedIncidents = jsyaml.load(e.target.result);
+                    if (!Array.isArray(importedIncidents)) throw new Error("YAML must contain a list of incidents.");
+
+                    let importCount = 0;
+                    for (const incident of importedIncidents) {
+                        if (incident.description && incident.date && incident.lat && incident.lng) {
+                           addIncident({
+                                description: incident.description,
+                                date: incident.date,
+                                link: incident.link || '',
+                                lat: parseFloat(incident.lat),
+                                lng: parseFloat(incident.lng),
+                           });
+                           importCount++;
+                        }
+                    }
+                    showNotification(`Successfully imported ${importCount} incidents.`, false);
+                } catch (error) {
+                    showNotification(`Import failed: ${error.message}`, true);
+                } finally {
+                    importFile.value = '';
+                }
+            };
+            reader.readAsText(file);
+        };
+
+        // --- Event Listeners Setup ---
+        map.on('click', (e) => {
+            if (e.originalEvent.target.classList.contains('leaflet-interactive')) return;
+            openModalForNew(e.latlng);
+        });
+
+        map.on('popupclose', hideSelectedIncident);
+        
+        cancelBtn.addEventListener('click', hideModal);
+
+        editSelectedBtn.addEventListener('click', (e) => {
+            const incidentId = e.currentTarget.dataset.id;
+            const incidentToEdit = allIncidents.find(inc => inc.id === incidentId);
+            if (incidentToEdit) {
+                openModalForEdit(incidentToEdit);
+            }
+        });
+
+        deleteSelectedBtn.addEventListener('click', (e) => {
+            const incidentId = e.currentTarget.dataset.id;
+            deleteIncident(incidentId);
+        });
+
+        incidentForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const incidentId = document.getElementById('incidentId').value;
+            
+            const incidentData = {
+                id: incidentId, // Will be empty for new incidents
+                description: document.getElementById('description').value,
+                date: document.getElementById('date').value,
+                link: document.getElementById('link').value,
+                lat: parseFloat(document.getElementById('latitude').value),
+                lng: parseFloat(document.getElementById('longitude').value)
+            };
+
+            if (incidentId) {
+                updateIncident(incidentData);
+            } else {
+                addIncident(incidentData);
+            }
+            hideModal();
+        });
+
+        searchInput.addEventListener('input', filterAndDisplayIncidents);
+        startDateInput.addEventListener('change', filterAndDisplayIncidents);
+        endDateInput.addEventListener('change', filterAndDisplayIncidents);
+        
+        resetFiltersBtn.addEventListener('click', () => {
+            searchInput.value = '';
+            startDateInput.value = '';
+            endDateInput.value = '';
+            filterAndDisplayIncidents();
+            hideSelectedIncident();
+        });
+
+        exportBtn.addEventListener('click', exportToYAML);
+        importBtn.addEventListener('click', () => importFile.click());
+        importFile.addEventListener('change', importFromYAML);
+
+        // --- Initial Load ---
+        allIncidents = loadIncidentsFromLocal();
+        filterAndDisplayIncidents();
+    });
+    </script>
+</body>
+</html>
+
